@@ -160,12 +160,22 @@
     }
 
     .video-frame {
+      position: relative;
       width: 100%;
       height: 100%;
       min-height: 240px;
       overflow: hidden;
       border-radius: 8px;
       background: #111;
+    }
+
+    #remote-play {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      z-index: 1;
+      transform: translate(-50%, -50%);
+      white-space: nowrap;
     }
 
     video { width: 100%; height: 100%; object-fit: contain; }
@@ -251,7 +261,7 @@
   </style>
 </head>
 <body>
-  <span class="version" aria-label="Version 1.0.14">v1.0.14</span>
+  <span class="version" aria-label="Version 1.0.15">v1.0.15</span>
   <main>
     <h1>Kamera-Spiegelung</h1>
     <p class="intro">Verbinde zwei Handys über das Internet und übertrage das Kamerabild live.</p>
@@ -305,6 +315,7 @@
       <div id="remote-placeholder" class="preview-placeholder">Das empfangene Kamerabild erscheint hier</div>
       <div id="remote-frame" class="video-frame" hidden>
         <video id="remote-video" autoplay muted playsinline controls></video>
+        <button id="remote-play" type="button" hidden>Wiedergabe starten</button>
       </div>
     </section>
 
@@ -340,42 +351,14 @@
     async function playRemoteVideo(video, stream) {
       video.muted = true;
       video.playsInline = true;
-      video.srcObject = stream;
-      setStatus("Videobild empfangen. Wiedergabe wird gestartet …");
-
-      if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-        await new Promise((resolve) => {
-          const onLoadedData = () => {
-            window.clearTimeout(timeout);
-            resolve();
-          };
-          const timeout = window.setTimeout(() => {
-            video.removeEventListener("loadeddata", onLoadedData);
-            resolve();
-          }, 2500);
-          video.addEventListener("loadeddata", onLoadedData, { once: true });
-        });
-      }
-
-      if (video.srcObject !== stream) return;
+      if (video.srcObject !== stream) video.srcObject = stream;
       try {
         await video.play();
+        $("remote-play").hidden = true;
         setStatus("Live verbunden. Das Kamerabild wird empfangen.");
       } catch (error) {
-        if (error.name === "AbortError" && video.srcObject === stream) {
-          setStatus("Videobild empfangen. Wiedergabe startet erneut …");
-          window.setTimeout(async () => {
-            if (video.srcObject !== stream) return;
-            try {
-              await video.play();
-              setStatus("Live verbunden. Das Kamerabild wird empfangen.");
-            } catch (retryError) {
-              setStatus(`Videobild empfangen, aber Wiedergabe blockiert: ${retryError.message}. Drücke Play im Videofenster.`);
-            }
-          }, 300);
-          return;
-        }
-        setStatus(`Videobild empfangen, aber Wiedergabe blockiert: ${error.message}. Drücke Play im Videofenster.`);
+        $("remote-play").hidden = false;
+        setStatus(`Videobild empfangen, aber automatischer Start blockiert (${error.name}). Tippe auf „Wiedergabe starten“.`);
       }
     }
 
@@ -456,6 +439,7 @@
       $("remote-frame").hidden = true;
       $("local-placeholder").hidden = false;
       $("remote-placeholder").hidden = false;
+      $("remote-play").hidden = true;
       $("local-video").srcObject = null;
       $("remote-video").srcObject = null;
       sendButton.hidden = false;
@@ -533,7 +517,30 @@
           remoteStreamReceived = true;
           $("remote-frame").hidden = false;
           $("remote-placeholder").hidden = true;
-          playRemoteVideo(video, stream);
+          const videoTrack = stream.getVideoTracks()[0];
+          if (!videoTrack) {
+            setStatus("Verbindung steht, aber vom Handy kommt keine Videospur an.");
+            return;
+          }
+
+          let playbackStarted = false;
+          const startPlayback = () => {
+            if (playbackStarted || video.srcObject !== stream) return;
+            playbackStarted = true;
+            playRemoteVideo(video, stream);
+          };
+          video.srcObject = stream;
+          videoTrack.addEventListener("unmute", startPlayback, { once: true });
+          if (!videoTrack.muted) {
+            startPlayback();
+          } else {
+            setStatus("Videostream angekommen. Warte auf die ersten Kamerabilder …");
+            window.setTimeout(() => {
+              if (videoTrack.muted && video.srcObject === stream) {
+                setStatus("Stream verbunden, aber das Handy sendet noch keine Videoframes. Prüfe die Kameravorschau am Handy.");
+              }
+            }, 5000);
+          }
         });
         call.on("iceStateChanged", (state) => {
           if (state === "failed") {
@@ -546,6 +553,7 @@
           activeCall = null;
           $("remote-video").srcObject = null;
           $("remote-frame").hidden = true;
+          $("remote-play").hidden = true;
           $("remote-placeholder").hidden = false;
           setStatus("Kameraverbindung beendet.");
         });
@@ -679,6 +687,9 @@
       if (connection) connection.close();
       $("approval").hidden = true;
       setStatus("Verbindungsversuch abgelehnt.");
+    });
+    $("remote-play").addEventListener("click", () => {
+      playRemoteVideo($("remote-video"), $("remote-video").srcObject);
     });
   </script>
 </body>
