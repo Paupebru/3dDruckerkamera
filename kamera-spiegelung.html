@@ -261,7 +261,7 @@
   </style>
 </head>
 <body>
-  <span class="version" aria-label="Version 1.0.15">v1.0.15</span>
+  <span class="version" aria-label="Version 1.0.16">v1.0.16</span>
   <main>
     <h1>Kamera-Spiegelung</h1>
     <p class="intro">Verbinde zwei Handys über das Internet und übertrage das Kamerabild live.</p>
@@ -346,6 +346,27 @@
 
     function setStatus(message) {
       status.textContent = message;
+    }
+
+    async function readVideoRtpStats(call, direction) {
+      const peerConnection = call.peerConnection;
+      if (!peerConnection) return { error: "PeerConnection noch nicht bereit" };
+      try {
+        const stats = await peerConnection.getStats();
+        const type = direction === "send" ? "outbound-rtp" : "inbound-rtp";
+        const reports = Array.from(stats.values()).filter((report) =>
+          report.type === type && (report.kind === "video" || report.mediaType === "video")
+        );
+        const bytes = reports.reduce((sum, report) => sum + (report.bytesSent || report.bytesReceived || 0), 0);
+        const packets = reports.reduce((sum, report) => sum + (report.packetsSent || report.packetsReceived || 0), 0);
+        const frames = reports.reduce((sum, report) =>
+          sum + (direction === "send"
+            ? report.framesEncoded || 0
+            : report.framesDecoded || report.framesReceived || 0), 0);
+        return { bytes, packets, frames };
+      } catch (error) {
+        return { error: error.message };
+      }
     }
 
     async function playRemoteVideo(video, stream) {
@@ -535,16 +556,22 @@
             startPlayback();
           } else {
             setStatus("Videostream angekommen. Warte auf die ersten Kamerabilder …");
-            window.setTimeout(() => {
-              if (videoTrack.muted && video.srcObject === stream) {
-                setStatus("Stream verbunden, aber das Handy sendet noch keine Videoframes. Prüfe die Kameravorschau am Handy.");
+            window.setTimeout(async () => {
+              if (videoTrack.muted && video.srcObject === stream && activeCall === call) {
+                const stats = await readVideoRtpStats(call, "receive");
+                const iceState = call.peerConnection?.iceConnectionState || "unbekannt";
+                if (stats.error) {
+                  setStatus(`Empfangsdiagnose: ICE=${iceState}; RTP-Statistik: ${stats.error}.`);
+                } else {
+                  setStatus(`Empfangsdiagnose: ICE=${iceState}; Pakete=${stats.packets}; Bilder=${stats.frames}; Daten=${stats.bytes} Byte.`);
+                }
               }
             }, 5000);
           }
         });
         call.on("iceStateChanged", (state) => {
           if (state === "failed") {
-            setStatus("Die Netzwerkverbindung zum Kamerabild ist fehlgeschlagen. Prüfe, ob beide Geräte v1.0.13 verwenden.");
+            setStatus("Die Netzwerkverbindung zum Kamerabild ist fehlgeschlagen. Prüfe, ob beide Geräte v1.0.16 verwenden.");
           } else if ((state === "connected" || state === "completed") && !remoteStreamReceived) {
             setStatus("Netzwerk verbunden. Warte auf das Kamerabild …");
           }
@@ -592,7 +619,12 @@
       setStatus("Bitte erlaube den Kamerazugriff …");
       try {
         localStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: $("camera").value } },
+          video: {
+            facingMode: { ideal: $("camera").value },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            frameRate: { ideal: 24, max: 30 }
+          },
           audio: false
         });
       } catch (error) {
@@ -665,13 +697,26 @@
       }
       activeCall = peer.call(pendingPeerId, localStream);
       pendingPeerId = null;
+      const acceptedCall = activeCall;
       activeCall.on("iceStateChanged", (state) => {
         if (state === "connected" || state === "completed") {
           setStatus("Videoverbindung steht. Das Bild wird übertragen.");
         } else if (state === "failed") {
-          setStatus("Die Videoverbindung ist fehlgeschlagen. Prüfe, ob beide Geräte v1.0.13 verwenden.");
+          setStatus("Die Videoverbindung ist fehlgeschlagen. Prüfe, ob beide Geräte v1.0.16 verwenden.");
         }
       });
+      window.setTimeout(async () => {
+        if (activeCall !== acceptedCall) return;
+        const track = localStream?.getVideoTracks()[0];
+        const stats = await readVideoRtpStats(acceptedCall, "send");
+        const iceState = acceptedCall.peerConnection?.iceConnectionState || "unbekannt";
+        const cameraState = track ? `${track.readyState}, aktiv=${track.enabled}` : "keine Videospur";
+        if (stats.error) {
+          setStatus(`Sendediagnose: Kamera=${cameraState}; ICE=${iceState}; RTP-Statistik: ${stats.error}.`);
+        } else {
+          setStatus(`Sendediagnose: Kamera=${cameraState}; ICE=${iceState}; Bilder=${stats.frames}; Daten=${stats.bytes} Byte.`);
+        }
+      }, 5000);
       activeCall.on("close", () => {
         activeCall = null;
         setStatus("Kameraverbindung beendet.");
