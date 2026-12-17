@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0f14">
+  <title>Kamera-Spiegelung</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0b0f14;
+      color: #e5e7eb;
+      font-synthesis: none;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      min-height: 100dvh;
+      margin: 0;
+      padding: 0;
+      background: #0b0f14;
+    }
+
+    main {
+      width: 100%;
+      min-height: 100dvh;
+      padding: 28px clamp(18px, 4vw, 56px) max(24px, env(safe-area-inset-bottom));
+      display: grid;
+      grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
+      gap: 0 24px;
+    }
+
+    h1 { margin: 0 0 4px; font-size: clamp(1.6rem, 3vw, 2rem); }
+    p { color: #a8b1bf; line-height: 1.5; }
+    .intro { margin: 0; }
+
+    fieldset {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(130px, 190px));
+      gap: 8px;
+      margin: 18px 0;
+      padding: 0;
+      border: 0;
+    }
+
+    fieldset label {
+      padding: 11px;
+      border: 1px solid #303844;
+      border-radius: 8px;
+      text-align: center;
+      cursor: pointer;
+    }
+
+    fieldset label:has(input:checked) {
+      border-color: #60a5fa;
+      background: #151f2c;
+      color: #93c5fd;
+    }
+
+    input[type="radio"] { accent-color: #60a5fa; }
+    .field { display: grid; gap: 7px; margin: 10px 0; }
+    .field > label { font-weight: 600; }
+
+    input[type="text"], select {
+      width: 100%;
+      min-height: 46px;
+      padding: 10px 12px;
+      border: 1px solid #303844;
+      border-radius: 8px;
+      background: #121820;
+      color: #e5e7eb;
+      font: inherit;
+    }
+
+    input:focus-visible, select:focus-visible, button:focus-visible {
+      outline: 2px solid #60a5fa;
+      outline-offset: 2px;
+    }
+
+    #room-code {
+      font-size: 1.7rem;
+      font-weight: 700;
+      letter-spacing: .25em;
+      text-align: center;
+    }
+
+    button {
+      min-height: 46px;
+      padding: 10px 14px;
+      border: 1px solid #2563eb;
+      border-radius: 8px;
+      background: #2563eb;
+      color: #fff;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button.secondary {
+      border-color: #303844;
+      background: #171e28;
+      color: #e5e7eb;
+    }
+
+    button.danger {
+      border-color: #b93845;
+      background: #b93845;
+    }
+
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    .row { display: flex; gap: 8px; }
+    .row > button { flex: 1; }
+    [hidden] { display: none !important; }
+
+    #send-panel, #receive-panel {
+      min-height: 0;
+      align-self: stretch;
+    }
+
+    .preview-placeholder {
+      min-width: 0;
+      min-height: 240px;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      border: 1px dashed #384352;
+      border-radius: 10px;
+      background: #111720;
+      color: #9aa5b4;
+      text-align: center;
+    }
+
+    #status {
+      min-height: 46px;
+      margin: 14px 0 0;
+      padding: 11px 12px;
+      border: 1px solid #28323e;
+      border-radius: 8px;
+      background: #111720;
+      color: #d1d5db;
+      overflow-wrap: anywhere;
+    }
+
+    .video-frame {
+      width: 100%;
+      height: 100%;
+      min-height: 240px;
+      overflow: hidden;
+      border-radius: 8px;
+      background: #111;
+    }
+
+    video { width: 100%; height: 100%; object-fit: contain; }
+    .hint { font-size: .9rem; }
+
+    @media (min-width: 760px) {
+      main {
+        grid-template-columns: minmax(250px, 340px) minmax(0, 1fr);
+        grid-template-areas:
+          "title title"
+          "intro intro"
+          "role role"
+          "panel panel"
+          "status status"
+          "help help";
+        grid-template-rows: auto auto auto minmax(300px, 1fr) auto auto;
+      }
+
+      h1 { grid-area: title; }
+      .intro { grid-area: intro; }
+      fieldset { grid-area: role; }
+      #send-panel, #receive-panel { grid-area: panel; }
+      #status { grid-area: status; }
+      main > .hint { grid-area: help; }
+
+      #send-panel {
+        display: grid;
+        grid-template-columns: minmax(250px, 340px) minmax(0, 1fr);
+        grid-template-rows: auto auto 1fr;
+        grid-template-areas:
+          "code preview"
+          "camera preview"
+          "actions preview"
+          "approval preview";
+        column-gap: clamp(24px, 5vw, 72px);
+        align-content: stretch;
+      }
+
+      #send-panel > .field:first-child { grid-area: code; align-content: start; }
+      #send-panel > .field:nth-child(2) { grid-area: camera; align-content: start; }
+      #send-panel > .row { grid-area: actions; align-self: start; }
+      #approval { grid-area: approval; align-self: start; }
+      #local-placeholder, #local-frame { grid-area: preview; }
+
+      #receive-panel {
+        display: grid;
+        grid-template-columns: minmax(250px, 340px) minmax(0, 1fr);
+        grid-template-rows: auto 1fr;
+        grid-template-areas:
+          "code preview"
+          "actions preview";
+        column-gap: clamp(24px, 5vw, 72px);
+        align-content: stretch;
+      }
+
+      #receive-panel > .field { grid-area: code; align-content: start; }
+      #receive-panel > .row { grid-area: actions; align-self: start; }
+      #remote-placeholder, #remote-frame { grid-area: preview; }
+    }
+
+    @media (max-width: 759px) {
+      main { padding: 22px 18px max(24px, env(safe-area-inset-bottom)); }
+
+      #send-panel, #receive-panel {
+        display: grid;
+        gap: 8px;
+      }
+
+      .video-frame, .preview-placeholder {
+        width: min(100%, 420px);
+        aspect-ratio: 9 / 16;
+        max-height: 55vh;
+        justify-self: center;
+      }
+    }
+
+    @media (max-width: 380px) {
+      main { padding-inline: 14px; }
+      .row { flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Kamera-Spiegelung</h1>
+    <p class="intro">Verbinde zwei Handys über das Internet und übertrage das Kamerabild live.</p>
+
+    <fieldset aria-label="Geräterolle">
+      <label><input type="radio" name="role" value="send" checked> Senden</label>
+      <label><input type="radio" name="role" value="receive"> Empfangen</label>
+    </fieldset>
+
+    <section id="send-panel">
+      <div class="field">
+        <label for="room-code">Dein 6-stelliger Verbindungscode</label>
+        <input id="room-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" aria-describedby="code-hint">
+        <p id="code-hint" class="hint">Teile diesen Code nur mit der Person, die dein Bild sehen soll.</p>
+        <button id="new-code" class="secondary" type="button">Neuen Code erstellen</button>
+      </div>
+      <div class="field">
+        <label for="camera">Kamera</label>
+        <select id="camera">
+          <option value="environment">Rückkamera</option>
+          <option value="user">Frontkamera</option>
+        </select>
+      </div>
+      <div class="row">
+        <button id="start-send" type="button">Kamera starten</button>
+        <button id="stop" class="danger" type="button" hidden>Beenden</button>
+      </div>
+      <div id="local-placeholder" class="preview-placeholder">Dein Kamerabild erscheint hier</div>
+      <div id="approval" hidden>
+        <p id="incoming-text"></p>
+        <div class="row">
+          <button id="accept" type="button">Empfang erlauben</button>
+          <button id="reject" class="secondary" type="button">Ablehnen</button>
+        </div>
+      </div>
+      <div id="local-frame" class="video-frame" hidden>
+        <video id="local-video" autoplay muted playsinline></video>
+      </div>
+    </section>
+
+    <section id="receive-panel" hidden>
+      <div class="field">
+        <label for="join-code">6-stelligen Code eingeben</label>
+        <input id="join-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code">
+      </div>
+      <div class="row">
+        <button id="start-receive" type="button">Verbinden</button>
+        <button id="stop-receive" class="danger" type="button" hidden>Beenden</button>
+      </div>
+      <div id="remote-placeholder" class="preview-placeholder">Das empfangene Kamerabild erscheint hier</div>
+      <div id="remote-frame" class="video-frame" hidden>
+        <video id="remote-video" autoplay playsinline></video>
+      </div>
+    </section>
+
+    <p id="status" role="status" aria-live="polite">Wähle, ob dieses Gerät sendet oder empfängt.</p>
+    <p class="hint">Öffne diese Seite auf beiden Handys. Wähle auf einem Gerät „Senden“, starte die Kamera und teile den Code. Auf dem anderen Gerät „Empfangen“ wählen und den Code eingeben.</p>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const sendPanel = $("send-panel");
+    const receivePanel = $("receive-panel");
+    const sendButton = $("start-send");
+    const receiveButton = $("start-receive");
+    const stopButton = $("stop");
+    const stopReceiveButton = $("stop-receive");
+    const status = $("status");
+    const rtcConfig = {
+      iceServers: [
+        { urls: "stun:stun.l.google.com:19302" },
+        { urls: "stun:stun1.l.google.com:19302" }
+      ]
+    };
+    let peer = null;
+    let localStream = null;
+    let pendingConnection = null;
+    let activeCall = null;
+
+    function setStatus(message) {
+      status.textContent = message;
+    }
+
+    function createCode() {
+      const bytes = new Uint32Array(1);
+      crypto.getRandomValues(bytes);
+      return String(100000 + (bytes[0] % 900000));
+    }
+
+    function setRole(role) {
+      const sending = role === "send";
+      sendPanel.hidden = !sending;
+      receivePanel.hidden = sending;
+      setStatus(sending
+        ? "Erstelle einen Code und starte die Kamera."
+        : "Gib den Code des sendenden Geräts ein.");
+    }
+
+    function peerOptions() {
+      return { debug: 1, config: rtcConfig };
+    }
+
+    function explainPeerError(error) {
+      const messages = {
+        "unavailable-id": "Dieser Code wird bereits verwendet. Erstelle einen neuen Code.",
+        "peer-unavailable": "Kein sendendes Gerät mit diesem Code gefunden.",
+        "network": "Netzwerkfehler. Prüfe deine Internetverbindung.",
+        "webrtc": "Die WebRTC-Verbindung ist fehlgeschlagen. Dieses Netzwerk benötigt möglicherweise TURN."
+      };
+      setStatus(messages[error.type] || `Verbindungsfehler: ${error.message || error.type}`);
+    }
+
+    function resetControls() {
+      $("approval").hidden = true;
+      $("local-frame").hidden = true;
+      $("remote-frame").hidden = true;
+      $("local-placeholder").hidden = false;
+      $("remote-placeholder").hidden = false;
+      $("local-video").srcObject = null;
+      $("remote-video").srcObject = null;
+      sendButton.hidden = false;
+      sendButton.disabled = false;
+      receiveButton.hidden = false;
+      receiveButton.disabled = false;
+      stopButton.hidden = true;
+      stopReceiveButton.hidden = true;
+    }
+
+    function stopSession() {
+      if (activeCall) {
+        activeCall.close();
+        activeCall = null;
+      }
+      if (pendingConnection) {
+        pendingConnection.close();
+        pendingConnection = null;
+      }
+      if (peer) {
+        peer.destroy();
+        peer = null;
+      }
+      if (localStream) {
+        localStream.getTracks().forEach((track) => track.stop());
+        localStream = null;
+      }
+      resetControls();
+      setStatus("Verbindung beendet.");
+    }
+
+    function startReceive() {
+      const code = $("join-code").value.trim();
+      if (!/^\d{6}$/.test(code)) {
+        setStatus("Bitte gib einen gültigen 6-stelligen Code ein.");
+        return;
+      }
+      if (!window.Peer) {
+        setStatus("PeerJS konnte nicht geladen werden. Prüfe deine Internetverbindung und lade die Seite neu.");
+        return;
+      }
+
+      receiveButton.disabled = true;
+      stopReceiveButton.hidden = false;
+      setStatus("Verbinde mit dem sendenden Gerät …");
+      peer = new Peer(undefined, peerOptions());
+      peer.on("open", () => {
+        const connection = peer.connect(code, { reliable: true });
+        connection.on("open", () => setStatus("Gerät gefunden. Warte auf die Kamerafreigabe …"));
+        connection.on("error", explainPeerError);
+        connection.on("close", () => {
+          if (!activeCall) setStatus("Verbindung zum sendenden Gerät geschlossen.");
+        });
+      });
+      peer.on("call", (call) => {
+        activeCall = call;
+        call.answer();
+        call.on("stream", (stream) => {
+          $("remote-video").srcObject = stream;
+          $("remote-frame").hidden = false;
+          $("remote-placeholder").hidden = true;
+          setStatus("Live verbunden. Das Kamerabild wird empfangen.");
+        });
+        call.on("close", () => {
+          activeCall = null;
+          $("remote-video").srcObject = null;
+          $("remote-frame").hidden = true;
+          $("remote-placeholder").hidden = false;
+          setStatus("Kameraverbindung beendet.");
+        });
+        call.on("error", explainPeerError);
+      });
+      peer.on("error", explainPeerError);
+      peer.on("disconnected", () => setStatus("Verbindung zum Signalisierungsserver unterbrochen."));
+    }
+
+    async function startSend() {
+      const code = $("room-code").value.trim();
+      if (!/^\d{6}$/.test(code)) {
+        setStatus("Bitte gib einen gültigen 6-stelligen Code ein.");
+        return;
+      }
+      if (!window.Peer) {
+        setStatus("PeerJS konnte nicht geladen werden. Prüfe deine Internetverbindung und lade die Seite neu.");
+        return;
+      }
+      if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setStatus("Der Browser erlaubt den Kamerazugriff nur auf einer sicheren HTTPS-Seite.");
+        return;
+      }
+
+      sendButton.disabled = true;
+      setStatus("Bitte erlaube den Kamerazugriff …");
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: $("camera").value } },
+          audio: false
+        });
+      } catch (error) {
+        sendButton.disabled = false;
+        setStatus(`Kamera konnte nicht gestartet werden: ${error.message}`);
+        return;
+      }
+
+      $("local-video").srcObject = localStream;
+      $("local-frame").hidden = false;
+      $("local-placeholder").hidden = true;
+      stopButton.hidden = false;
+      setStatus("Kamera bereit. Warte auf eine Verbindung …");
+      peer = new Peer(code, peerOptions());
+      peer.on("open", () => setStatus("Bereit. Teile den Code mit dem empfangenden Gerät."));
+      peer.on("connection", (connection) => {
+        if (pendingConnection || activeCall) {
+          connection.close();
+          return;
+        }
+        pendingConnection = connection;
+        connection.on("open", () => {
+          $("incoming-text").textContent = `Empfänger ${connection.peer.slice(0, 8)} möchte sich verbinden.`;
+          $("approval").hidden = false;
+          setStatus("Neuer Verbindungsversuch. Prüfe ihn, bevor du das Bild freigibst.");
+        });
+        connection.on("close", () => {
+          if (pendingConnection === connection) {
+            pendingConnection = null;
+            $("approval").hidden = true;
+            setStatus("Verbindungsversuch geschlossen.");
+          }
+        });
+      });
+      peer.on("error", (error) => {
+        explainPeerError(error);
+        sendButton.disabled = false;
+      });
+      peer.on("disconnected", () => setStatus("Verbindung zum Signalisierungsserver unterbrochen."));
+    }
+
+    $("room-code").value = createCode();
+    $("new-code").addEventListener("click", () => {
+      $("room-code").value = createCode();
+      setStatus("Neuer Code erstellt.");
+    });
+    document.querySelectorAll('input[name="role"]').forEach((input) => {
+      input.addEventListener("change", (event) => setRole(event.target.value));
+    });
+    sendButton.addEventListener("click", startSend);
+    receiveButton.addEventListener("click", startReceive);
+    stopButton.addEventListener("click", stopSession);
+    stopReceiveButton.addEventListener("click", stopSession);
+    $("accept").addEventListener("click", () => {
+      if (!pendingConnection || !pendingConnection.open || !localStream) {
+        setStatus("Der Verbindungsversuch ist nicht mehr verfügbar.");
+        $("approval").hidden = true;
+        return;
+      }
+      activeCall = peer.call(pendingConnection.peer, localStream);
+      activeCall.on("close", () => {
+        activeCall = null;
+        setStatus("Kameraverbindung beendet.");
+      });
+      activeCall.on("error", explainPeerError);
+      $("approval").hidden = true;
+      setStatus("Kamerabild freigegeben. Verbindung wird aufgebaut …");
+    });
+    $("reject").addEventListener("click", () => {
+      if (pendingConnection) pendingConnection.close();
+      pendingConnection = null;
+      $("approval").hidden = true;
+      setStatus("Verbindungsversuch abgelehnt.");
+    });
+  </script>
+</body>
+</html>
