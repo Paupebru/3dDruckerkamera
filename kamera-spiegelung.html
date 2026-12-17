@@ -251,7 +251,7 @@
   </style>
 </head>
 <body>
-  <span class="version" aria-label="Version 1.0.13">v1.0.13</span>
+  <span class="version" aria-label="Version 1.0.14">v1.0.14</span>
   <main>
     <h1>Kamera-Spiegelung</h1>
     <p class="intro">Verbinde zwei Handys über das Internet und übertrage das Kamerabild live.</p>
@@ -335,6 +335,48 @@
 
     function setStatus(message) {
       status.textContent = message;
+    }
+
+    async function playRemoteVideo(video, stream) {
+      video.muted = true;
+      video.playsInline = true;
+      video.srcObject = stream;
+      setStatus("Videobild empfangen. Wiedergabe wird gestartet …");
+
+      if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+        await new Promise((resolve) => {
+          const onLoadedData = () => {
+            window.clearTimeout(timeout);
+            resolve();
+          };
+          const timeout = window.setTimeout(() => {
+            video.removeEventListener("loadeddata", onLoadedData);
+            resolve();
+          }, 2500);
+          video.addEventListener("loadeddata", onLoadedData, { once: true });
+        });
+      }
+
+      if (video.srcObject !== stream) return;
+      try {
+        await video.play();
+        setStatus("Live verbunden. Das Kamerabild wird empfangen.");
+      } catch (error) {
+        if (error.name === "AbortError" && video.srcObject === stream) {
+          setStatus("Videobild empfangen. Wiedergabe startet erneut …");
+          window.setTimeout(async () => {
+            if (video.srcObject !== stream) return;
+            try {
+              await video.play();
+              setStatus("Live verbunden. Das Kamerabild wird empfangen.");
+            } catch (retryError) {
+              setStatus(`Videobild empfangen, aber Wiedergabe blockiert: ${retryError.message}. Drücke Play im Videofenster.`);
+            }
+          }, 300);
+          return;
+        }
+        setStatus(`Videobild empfangen, aber Wiedergabe blockiert: ${error.message}. Drücke Play im Videofenster.`);
+      }
     }
 
     function createCode() {
@@ -486,18 +528,12 @@
         activeCall = call;
         call.answer();
         let remoteStreamReceived = false;
-        call.on("stream", async (stream) => {
+        call.on("stream", (stream) => {
           const video = $("remote-video");
           remoteStreamReceived = true;
-          video.srcObject = stream;
           $("remote-frame").hidden = false;
           $("remote-placeholder").hidden = true;
-          try {
-            await video.play();
-            setStatus("Live verbunden. Das Kamerabild wird empfangen.");
-          } catch (error) {
-            setStatus(`Videobild empfangen, aber Wiedergabe blockiert: ${error.message}`);
-          }
+          playRemoteVideo(video, stream);
         });
         call.on("iceStateChanged", (state) => {
           if (state === "failed") {
