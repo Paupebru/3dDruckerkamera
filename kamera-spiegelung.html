@@ -247,7 +247,7 @@
       <div class="field">
         <label for="room-code">Dein 6-stelliger Verbindungscode</label>
         <input id="room-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" aria-describedby="code-hint">
-        <p id="code-hint" class="hint">Teile diesen Code nur mit der Person, die dein Bild sehen soll.</p>
+        <p id="code-hint" class="hint">Teile den Code. Wenn der PC eine Verbindung anfragt, tippe hier auf „Empfang erlauben“.</p>
         <button id="new-code" class="secondary" type="button">Neuen Code erstellen</button>
       </div>
       <div class="field">
@@ -278,6 +278,7 @@
       <div class="field">
         <label for="join-code">6-stelligen Code eingeben</label>
         <input id="join-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code">
+        <p class="hint">Lass das Handy eingeschaltet und bestätige dort die Anfrage mit „Empfang erlauben“.</p>
       </div>
       <div class="row">
         <button id="start-receive" type="button">Verbinden</button>
@@ -290,7 +291,7 @@
     </section>
 
     <p id="status" role="status" aria-live="polite">Wähle, ob dieses Gerät sendet oder empfängt.</p>
-    <p class="hint">Öffne diese Seite auf beiden Handys. Wähle auf einem Gerät „Senden“, starte die Kamera und teile den Code. Auf dem anderen Gerät „Empfangen“ wählen und den Code eingeben.</p>
+    <p class="hint">Öffne diese Seite auf beiden Geräten. Starte die Kamera am Sender und gib den Code am Empfänger ein. Bestätige die Anfrage anschließend am Sender mit „Empfang erlauben“.</p>
   </main>
 
   <script>
@@ -400,7 +401,7 @@
       peer = new Peer(undefined, peerOptions());
       peer.on("open", () => {
         const connection = peer.connect(code, { reliable: true });
-        connection.on("open", () => setStatus("Gerät gefunden. Warte auf die Kamerafreigabe …"));
+        connection.on("open", () => setStatus("Gerät gefunden. Bestätige am Handy „Empfang erlauben“, damit das Bild erscheint."));
         connection.on("error", explainPeerError);
         connection.on("close", () => {
           if (!activeCall) setStatus("Verbindung zum sendenden Gerät geschlossen.");
