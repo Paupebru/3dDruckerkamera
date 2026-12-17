@@ -251,7 +251,7 @@
   </style>
 </head>
 <body>
-  <span class="version" aria-label="Version 1.0.11">v1.0.11</span>
+  <span class="version" aria-label="Version 1.0.12">v1.0.12</span>
   <main>
     <h1>Kamera-Spiegelung</h1>
     <p class="intro">Verbinde zwei Handys über das Internet und übertrage das Kamerabild live.</p>
@@ -330,6 +330,7 @@
     let peer = null;
     let localStream = null;
     let pendingConnection = null;
+    let pendingPeerId = null;
     let activeCall = null;
 
     function setStatus(message) {
@@ -408,6 +409,7 @@
 
     function resetControls() {
       $("approval").hidden = true;
+      pendingPeerId = null;
       $("local-frame").hidden = true;
       $("remote-frame").hidden = true;
       $("local-placeholder").hidden = false;
@@ -471,9 +473,13 @@
       peer.on("open", () => {
         const connection = peer.connect(code, { reliable: true });
         connection.on("open", () => setStatus("Gerät gefunden. Bestätige am Handy „Empfang erlauben“, damit das Bild erscheint."));
-        connection.on("error", explainPeerError);
+        connection.on("error", () => {
+          if (!activeCall) {
+            setStatus("Datenkanal nicht verbunden. Warte auf die Freigabe am Sender; der Videoanruf wird separat versucht.");
+          }
+        });
         connection.on("close", () => {
-          if (!activeCall) setStatus("Verbindung zum sendenden Gerät geschlossen.");
+          if (!activeCall) setStatus("Datenkanal geschlossen. Der Videoanruf kann nach der Freigabe am Sender trotzdem noch ankommen.");
         });
       });
       peer.on("call", (call) => {
@@ -549,16 +555,27 @@
           return;
         }
         pendingConnection = connection;
+        pendingPeerId = connection.peer;
+        $("incoming-text").textContent = `Empfänger ${connection.peer.slice(0, 8)} möchte sich verbinden.`;
+        $("approval").hidden = false;
+        setStatus("Verbindungsanfrage erhalten. Prüfe sie und tippe auf „Empfang erlauben“.");
         connection.on("open", () => {
-          $("incoming-text").textContent = `Empfänger ${connection.peer.slice(0, 8)} möchte sich verbinden.`;
-          $("approval").hidden = false;
-          setStatus("Neuer Verbindungsversuch. Prüfe ihn, bevor du das Bild freigibst.");
+          if (pendingPeerId === connection.peer) {
+            setStatus("Empfänger verbunden. Tippe auf „Empfang erlauben“, damit das Bild erscheint.");
+          }
+        });
+        connection.on("error", () => {
+          if (pendingPeerId === connection.peer && !activeCall) {
+            setStatus("Datenkanal nicht verbunden. Du kannst den Videoanruf trotzdem mit „Empfang erlauben“ starten.");
+          }
         });
         connection.on("close", () => {
           if (pendingConnection === connection) {
             pendingConnection = null;
-            $("approval").hidden = true;
-            setStatus("Verbindungsversuch geschlossen.");
+            if (!pendingPeerId && !activeCall) {
+              $("approval").hidden = true;
+              setStatus("Verbindungsversuch geschlossen.");
+            }
           }
         });
       });
@@ -582,12 +599,13 @@
     stopButton.addEventListener("click", stopSession);
     stopReceiveButton.addEventListener("click", stopSession);
     $("accept").addEventListener("click", () => {
-      if (!pendingConnection || !pendingConnection.open || !localStream) {
+      if (!pendingPeerId || !localStream || !peer || peer.destroyed) {
         setStatus("Der Verbindungsversuch ist nicht mehr verfügbar.");
         $("approval").hidden = true;
         return;
       }
-      activeCall = peer.call(pendingConnection.peer, localStream);
+      activeCall = peer.call(pendingPeerId, localStream);
+      pendingPeerId = null;
       activeCall.on("close", () => {
         activeCall = null;
         setStatus("Kameraverbindung beendet.");
@@ -597,8 +615,10 @@
       setStatus("Kamerabild freigegeben. Verbindung wird aufgebaut …");
     });
     $("reject").addEventListener("click", () => {
-      if (pendingConnection) pendingConnection.close();
+      const connection = pendingConnection;
       pendingConnection = null;
+      pendingPeerId = null;
+      if (connection) connection.close();
       $("approval").hidden = true;
       setStatus("Verbindungsversuch abgelehnt.");
     });
