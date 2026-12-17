@@ -251,7 +251,7 @@
   </style>
 </head>
 <body>
-  <span class="version" aria-label="Version 1.0.9">v1.0.9</span>
+  <span class="version" aria-label="Version 1.0.10">v1.0.10</span>
   <main>
     <h1>Kamera-Spiegelung</h1>
     <p class="intro">Verbinde zwei Handys über das Internet und übertrage das Kamerabild live.</p>
@@ -309,7 +309,7 @@
     </section>
 
     <p id="status" role="status" aria-live="polite">Wähle, ob dieses Gerät sendet oder empfängt.</p>
-    <p class="hint">Öffne diese Seite auf beiden Geräten. Starte die Kamera am Sender und gib den Code am Empfänger ein. Bestätige die Anfrage anschließend am Sender mit „Empfang erlauben“.</p>
+    <p class="hint">Öffne diese Seite auf beiden Geräten. Starte die Kamera am Sender und gib den Code am Empfänger ein. Bestätige die Anfrage anschließend am Sender mit „Empfang erlauben“. Wenn keine direkte Verbindung möglich ist, wird der verschlüsselte Videostream über einen öffentlichen Relayserver geleitet.</p>
   </main>
 
   <script>
@@ -351,8 +351,40 @@
         : "Gib den Code des sendenden Geräts ein.");
     }
 
-    function peerOptions() {
-      return { debug: 1, config: rtcConfig };
+    async function peerOptions() {
+      const expiry = Math.floor(Date.now() / 1000) + 86400;
+      const username = `${expiry}:kamera-spiegelung`;
+      const key = await crypto.subtle.importKey(
+        "raw",
+        new TextEncoder().encode("openrelayprojectsecret"),
+        { name: "HMAC", hash: "SHA-1" },
+        false,
+        ["sign"]
+      );
+      const signature = new Uint8Array(
+        await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(username))
+      );
+      const credential = btoa(String.fromCharCode(...signature));
+
+      return {
+        debug: 1,
+        config: {
+          ...rtcConfig,
+          iceServers: [
+            ...rtcConfig.iceServers,
+            {
+              urls: [
+                "turn:staticauth.openrelay.metered.ca:80?transport=udp",
+                "turn:staticauth.openrelay.metered.ca:80?transport=tcp",
+                "turn:staticauth.openrelay.metered.ca:443?transport=tcp",
+                "turns:staticauth.openrelay.metered.ca:443?transport=tcp"
+              ],
+              username,
+              credential
+            }
+          ]
+        }
+      };
     }
 
     function explainPeerError(error) {
@@ -360,8 +392,12 @@
         "unavailable-id": "Dieser Code wird bereits verwendet. Erstelle einen neuen Code.",
         "peer-unavailable": "Kein sendendes Gerät mit diesem Code gefunden.",
         "network": "Netzwerkfehler. Prüfe deine Internetverbindung.",
-        "webrtc": "Die WebRTC-Verbindung ist fehlgeschlagen. Dieses Netzwerk benötigt möglicherweise TURN."
+        "webrtc": "Die Netzwerkverbindung ist fehlgeschlagen. Prüfe, ob beide Geräte online sind, und starte den Verbindungsversuch auf beiden Geräten neu."
       };
+      if (error.message && error.message.includes("Negotiation of connection")) {
+        setStatus("Die Geräte konnten keine Netzwerkverbindung aufbauen. Prüfe die Internetverbindung und starte den Verbindungsversuch auf beiden Geräten neu.");
+        return;
+      }
       setStatus(messages[error.type] || `Verbindungsfehler: ${error.message || error.type}`);
     }
 
@@ -402,7 +438,7 @@
       setStatus("Verbindung beendet.");
     }
 
-    function startReceive() {
+    async function startReceive() {
       const code = $("join-code").value.trim();
       if (!/^\d{6}$/.test(code)) {
         setStatus("Bitte gib einen gültigen 6-stelligen Code ein.");
@@ -415,8 +451,18 @@
 
       receiveButton.disabled = true;
       stopReceiveButton.hidden = false;
+      setStatus("Bereite die Verbindung vor …");
+      let options;
+      try {
+        options = await peerOptions();
+      } catch (error) {
+        receiveButton.disabled = false;
+        stopReceiveButton.hidden = true;
+        setStatus(`Verbindung konnte nicht vorbereitet werden: ${error.message}`);
+        return;
+      }
       setStatus("Verbinde mit dem sendenden Gerät …");
-      peer = new Peer(undefined, peerOptions());
+      peer = new Peer(undefined, options);
       peer.on("open", () => {
         const connection = peer.connect(code, { reliable: true });
         connection.on("open", () => setStatus("Gerät gefunden. Bestätige am Handy „Empfang erlauben“, damit das Bild erscheint."));
@@ -463,6 +509,16 @@
       }
 
       sendButton.disabled = true;
+      setStatus("Bereite die Verbindung vor …");
+      let options;
+      try {
+        options = await peerOptions();
+      } catch (error) {
+        sendButton.disabled = false;
+        setStatus(`Verbindung konnte nicht vorbereitet werden: ${error.message}`);
+        return;
+      }
+
       setStatus("Bitte erlaube den Kamerazugriff …");
       try {
         localStream = await navigator.mediaDevices.getUserMedia({
@@ -480,7 +536,7 @@
       $("local-placeholder").hidden = true;
       stopButton.hidden = false;
       setStatus("Kamera bereit. Warte auf eine Verbindung …");
-      peer = new Peer(code, peerOptions());
+      peer = new Peer(code, options);
       peer.on("open", () => setStatus("Bereit. Teile den Code mit dem empfangenden Gerät."));
       peer.on("connection", (connection) => {
         if (pendingConnection || activeCall) {
