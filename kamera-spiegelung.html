@@ -251,7 +251,7 @@
   </style>
 </head>
 <body>
-  <span class="version" aria-label="Version 1.0.12">v1.0.12</span>
+  <span class="version" aria-label="Version 1.0.13">v1.0.13</span>
   <main>
     <h1>Kamera-Spiegelung</h1>
     <p class="intro">Verbinde zwei Handys über das Internet und übertrage das Kamerabild live.</p>
@@ -304,7 +304,7 @@
       </div>
       <div id="remote-placeholder" class="preview-placeholder">Das empfangene Kamerabild erscheint hier</div>
       <div id="remote-frame" class="video-frame" hidden>
-        <video id="remote-video" autoplay playsinline></video>
+        <video id="remote-video" autoplay muted playsinline controls></video>
       </div>
     </section>
 
@@ -485,11 +485,26 @@
       peer.on("call", (call) => {
         activeCall = call;
         call.answer();
-        call.on("stream", (stream) => {
-          $("remote-video").srcObject = stream;
+        let remoteStreamReceived = false;
+        call.on("stream", async (stream) => {
+          const video = $("remote-video");
+          remoteStreamReceived = true;
+          video.srcObject = stream;
           $("remote-frame").hidden = false;
           $("remote-placeholder").hidden = true;
-          setStatus("Live verbunden. Das Kamerabild wird empfangen.");
+          try {
+            await video.play();
+            setStatus("Live verbunden. Das Kamerabild wird empfangen.");
+          } catch (error) {
+            setStatus(`Videobild empfangen, aber Wiedergabe blockiert: ${error.message}`);
+          }
+        });
+        call.on("iceStateChanged", (state) => {
+          if (state === "failed") {
+            setStatus("Die Netzwerkverbindung zum Kamerabild ist fehlgeschlagen. Prüfe, ob beide Geräte v1.0.13 verwenden.");
+          } else if ((state === "connected" || state === "completed") && !remoteStreamReceived) {
+            setStatus("Netzwerk verbunden. Warte auf das Kamerabild …");
+          }
         });
         call.on("close", () => {
           activeCall = null;
@@ -606,6 +621,13 @@
       }
       activeCall = peer.call(pendingPeerId, localStream);
       pendingPeerId = null;
+      activeCall.on("iceStateChanged", (state) => {
+        if (state === "connected" || state === "completed") {
+          setStatus("Videoverbindung steht. Das Bild wird übertragen.");
+        } else if (state === "failed") {
+          setStatus("Die Videoverbindung ist fehlgeschlagen. Prüfe, ob beide Geräte v1.0.13 verwenden.");
+        }
+      });
       activeCall.on("close", () => {
         activeCall = null;
         setStatus("Kameraverbindung beendet.");
