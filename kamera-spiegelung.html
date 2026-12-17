@@ -261,7 +261,7 @@
   </style>
 </head>
 <body>
-  <span class="version" aria-label="Version 1.0.16">v1.0.16</span>
+  <span class="version" aria-label="Version 1.0.17">v1.0.17</span>
   <main>
     <h1>Kamera-Spiegelung</h1>
     <p class="intro">Verbinde zwei Handys über das Internet und übertrage das Kamerabild live.</p>
@@ -354,16 +354,35 @@
       try {
         const stats = await peerConnection.getStats();
         const type = direction === "send" ? "outbound-rtp" : "inbound-rtp";
-        const reports = Array.from(stats.values()).filter((report) =>
+        const reports = Array.from(stats.values());
+        const videoReports = reports.filter((report) =>
           report.type === type && (report.kind === "video" || report.mediaType === "video")
         );
-        const bytes = reports.reduce((sum, report) => sum + (report.bytesSent || report.bytesReceived || 0), 0);
-        const packets = reports.reduce((sum, report) => sum + (report.packetsSent || report.packetsReceived || 0), 0);
-        const frames = reports.reduce((sum, report) =>
+        const bytes = videoReports.reduce((sum, report) => sum + (report.bytesSent || report.bytesReceived || 0), 0);
+        const packets = videoReports.reduce((sum, report) => sum + (report.packetsSent || report.packetsReceived || 0), 0);
+        const frames = videoReports.reduce((sum, report) =>
           sum + (direction === "send"
             ? report.framesEncoded || 0
             : report.framesDecoded || report.framesReceived || 0), 0);
-        return { bytes, packets, frames };
+        const candidateTypes = (candidateType) => [...new Set(reports
+          .filter((report) => report.type === candidateType && report.candidateType)
+          .map((report) => report.candidateType))].join(",") || "keine";
+        const selectedPair = reports.find((report) =>
+          report.type === "candidate-pair" && report.state === "succeeded" && (report.selected || report.nominated)
+        );
+        const localCandidate = selectedPair && stats.get(selectedPair.localCandidateId);
+        const remoteCandidate = selectedPair && stats.get(selectedPair.remoteCandidateId);
+        const path = localCandidate && remoteCandidate
+          ? `${localCandidate.candidateType || "?"}→${remoteCandidate.candidateType || "?"}`
+          : "kein ausgewählter Pfad";
+        return {
+          bytes,
+          packets,
+          frames,
+          localCandidates: candidateTypes("local-candidate"),
+          remoteCandidates: candidateTypes("remote-candidate"),
+          path
+        };
       } catch (error) {
         return { error: error.message };
       }
@@ -531,8 +550,16 @@
       });
       peer.on("call", (call) => {
         activeCall = call;
-        call.answer();
         let remoteStreamReceived = false;
+        let lastIceState = call.peerConnection?.iceConnectionState || "new";
+        call.on("iceStateChanged", (state) => {
+          lastIceState = state;
+          if (state === "failed") {
+            setStatus("Die Netzwerkverbindung zum Kamerabild ist fehlgeschlagen.");
+          } else if ((state === "connected" || state === "completed") && !remoteStreamReceived) {
+            setStatus("Netzwerk verbunden. Warte auf das Kamerabild …");
+          }
+        });
         call.on("stream", (stream) => {
           const video = $("remote-video");
           remoteStreamReceived = true;
@@ -559,32 +586,30 @@
             window.setTimeout(async () => {
               if (videoTrack.muted && video.srcObject === stream && activeCall === call) {
                 const stats = await readVideoRtpStats(call, "receive");
-                const iceState = call.peerConnection?.iceConnectionState || "unbekannt";
+                const peerConnection = call.peerConnection;
+                const iceState = peerConnection?.iceConnectionState || lastIceState;
+                const connectionState = peerConnection?.connectionState || "unbekannt";
+                const gatheringState = peerConnection?.iceGatheringState || "unbekannt";
                 if (stats.error) {
-                  setStatus(`Empfangsdiagnose: ICE=${iceState}; RTP-Statistik: ${stats.error}.`);
+                  setStatus(`Empfangsdiagnose: ICE=${iceState}; Verbindung=${connectionState}; Sammeln=${gatheringState}; RTP-Statistik: ${stats.error}.`);
                 } else {
-                  setStatus(`Empfangsdiagnose: ICE=${iceState}; Pakete=${stats.packets}; Bilder=${stats.frames}; Daten=${stats.bytes} Byte.`);
+                  setStatus(`Empfangsdiagnose: ICE=${iceState}; Verbindung=${connectionState}; Sammeln=${gatheringState}; Kandidaten lokal=${stats.localCandidates}, entfernt=${stats.remoteCandidates}; Pfad=${stats.path}; Pakete=${stats.packets}; Bilder=${stats.frames}; Daten=${stats.bytes} Byte.`);
                 }
               }
-            }, 5000);
-          }
-        });
-        call.on("iceStateChanged", (state) => {
-          if (state === "failed") {
-            setStatus("Die Netzwerkverbindung zum Kamerabild ist fehlgeschlagen. Prüfe, ob beide Geräte v1.0.16 verwenden.");
-          } else if ((state === "connected" || state === "completed") && !remoteStreamReceived) {
-            setStatus("Netzwerk verbunden. Warte auf das Kamerabild …");
+            }, 20000);
           }
         });
         call.on("close", () => {
+          const finalIceState = lastIceState || call.peerConnection?.iceConnectionState || "unbekannt";
           activeCall = null;
           $("remote-video").srcObject = null;
           $("remote-frame").hidden = true;
           $("remote-play").hidden = true;
           $("remote-placeholder").hidden = false;
-          setStatus("Kameraverbindung beendet.");
+          setStatus(`Kameraverbindung beendet. Letzter ICE-Status=${finalIceState}.`);
         });
         call.on("error", explainPeerError);
+        call.answer();
       });
       peer.on("error", explainPeerError);
       peer.on("disconnected", () => setStatus("Verbindung zum Signalisierungsserver unterbrochen."));
@@ -698,28 +723,35 @@
       activeCall = peer.call(pendingPeerId, localStream);
       pendingPeerId = null;
       const acceptedCall = activeCall;
+      let lastIceState = activeCall.peerConnection?.iceConnectionState || "new";
       activeCall.on("iceStateChanged", (state) => {
+        lastIceState = state;
         if (state === "connected" || state === "completed") {
           setStatus("Videoverbindung steht. Das Bild wird übertragen.");
         } else if (state === "failed") {
-          setStatus("Die Videoverbindung ist fehlgeschlagen. Prüfe, ob beide Geräte v1.0.16 verwenden.");
+          setStatus("Die Videoverbindung ist fehlgeschlagen.");
         }
       });
       window.setTimeout(async () => {
         if (activeCall !== acceptedCall) return;
+        const iceState = acceptedCall.peerConnection?.iceConnectionState || lastIceState;
+        if (iceState === "connected" || iceState === "completed") return;
         const track = localStream?.getVideoTracks()[0];
         const stats = await readVideoRtpStats(acceptedCall, "send");
-        const iceState = acceptedCall.peerConnection?.iceConnectionState || "unbekannt";
+        const peerConnection = acceptedCall.peerConnection;
+        const connectionState = peerConnection?.connectionState || "unbekannt";
+        const gatheringState = peerConnection?.iceGatheringState || "unbekannt";
         const cameraState = track ? `${track.readyState}, aktiv=${track.enabled}` : "keine Videospur";
         if (stats.error) {
-          setStatus(`Sendediagnose: Kamera=${cameraState}; ICE=${iceState}; RTP-Statistik: ${stats.error}.`);
+          setStatus(`Sendediagnose: Kamera=${cameraState}; ICE=${iceState}; Verbindung=${connectionState}; Sammeln=${gatheringState}; RTP-Statistik: ${stats.error}.`);
         } else {
-          setStatus(`Sendediagnose: Kamera=${cameraState}; ICE=${iceState}; Bilder=${stats.frames}; Daten=${stats.bytes} Byte.`);
+          setStatus(`Sendediagnose: Kamera=${cameraState}; ICE=${iceState}; Verbindung=${connectionState}; Sammeln=${gatheringState}; Kandidaten lokal=${stats.localCandidates}, entfernt=${stats.remoteCandidates}; Pfad=${stats.path}; Bilder=${stats.frames}; Daten=${stats.bytes} Byte.`);
         }
-      }, 5000);
+      }, 20000);
       activeCall.on("close", () => {
+        const finalIceState = lastIceState || acceptedCall.peerConnection?.iceConnectionState || "unbekannt";
         activeCall = null;
-        setStatus("Kameraverbindung beendet.");
+        setStatus(`Kameraverbindung beendet. Letzter ICE-Status=${finalIceState}.`);
       });
       activeCall.on("error", explainPeerError);
       $("approval").hidden = true;
