@@ -27,10 +27,25 @@
     main {
       width: 100%;
       min-height: 100dvh;
-      padding: 28px clamp(18px, 4vw, 56px) max(24px, env(safe-area-inset-bottom));
+      padding: max(56px, calc(44px + env(safe-area-inset-top))) clamp(18px, 4vw, 56px) max(24px, env(safe-area-inset-bottom));
       display: grid;
       grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
       gap: 0 24px;
+    }
+
+    .version {
+      position: fixed;
+      top: max(10px, env(safe-area-inset-top));
+      left: max(12px, env(safe-area-inset-left));
+      z-index: 10;
+      padding: 4px 8px;
+      border: 1px solid #303844;
+      border-radius: 6px;
+      background: #121820;
+      color: #a8b1bf;
+      font-size: .75rem;
+      font-weight: 600;
+      letter-spacing: .03em;
     }
 
     h1 { margin: 0 0 4px; font-size: clamp(1.6rem, 3vw, 2rem); }
@@ -212,7 +227,9 @@
     }
 
     @media (max-width: 759px) {
-      main { padding: 22px 18px max(24px, env(safe-area-inset-bottom)); }
+      main {
+        padding: max(56px, calc(44px + env(safe-area-inset-top))) 18px max(24px, env(safe-area-inset-bottom));
+      }
 
       #send-panel, #receive-panel {
         display: grid;
@@ -234,6 +251,7 @@
   </style>
 </head>
 <body>
+  <span class="version" aria-label="Version 1.0.9">v1.0.9</span>
   <main>
     <h1>Kamera-Spiegelung</h1>
     <p class="intro">Verbinde zwei Handys über das Internet und übertrage das Kamerabild live.</p>
